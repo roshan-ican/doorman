@@ -364,4 +364,109 @@ describe("Intelligent visitor memory, geo hints, and Hey Roshan alerts", () => {
 
     expect(geoFromTimezone("Europe/London")?.display).toBe("🇬🇧 London, UK");
   });
+
+  it("ignores Meta/AWS datacenter link scanners on passive visits and avoids false 'shared internally' on public social bios", async () => {
+    const currentMs = Date.parse("2026-12-26T14:24:00.000Z");
+    const store = new InMemoryDoormanStore(() => currentMs);
+    const queue = new InMemoryQueueClient();
+    const alerts: AlertMessage[] = [];
+
+    const geo = new StaticGeoLookup({
+      "198.51.100.50": {
+        city: "Prineville",
+        countryCode: "US",
+        org: "Meta Platforms, Inc.",
+        rawOrg: "Meta Platforms, Inc.",
+        display: "🇺🇸 Prineville, US",
+        source: "ip",
+      },
+      "198.51.100.51": {
+        city: "Boardman",
+        countryCode: "US",
+        org: "Amazon.com, Inc.",
+        rawOrg: "Amazon.com, Inc.",
+        display: "🇺🇸 Boardman, US",
+        source: "ip",
+      },
+      "198.51.100.60": {
+        city: "Dubai",
+        countryCode: "AE",
+        display: "🇦🇪 Dubai, AE",
+        source: "ip",
+      },
+      "198.51.100.61": {
+        city: "London",
+        countryCode: "GB",
+        display: "🇬🇧 London, GB",
+        source: "ip",
+      },
+    });
+
+    const ingest = createIngestHandler({
+      store,
+      queue,
+      secrets: new StaticSecretProvider({ "/doorman/webhook-secret": "sec" }),
+      webhookSecretParam: "/doorman/webhook-secret",
+      geo,
+      loggerFactory: (base) => createLogger(base, () => {}),
+      now: () => new Date(currentMs),
+    });
+    const processor = createProcessorHandler({
+      store,
+      queue,
+      notifier: {
+        async sendAlert(msg) {
+          alerts.push(msg);
+        },
+      },
+      loggerFactory: (base) => createLogger(base, () => {}),
+    });
+
+    // Meta & AWS link scanners -> silently ignored
+    const metaScan = await ingest(
+      makeHttp({
+        method: "POST",
+        path: "/webhooks/visit",
+        sourceIp: "198.51.100.50",
+        body: JSON.stringify({ ref: "instagram", path: "/", referrer: "https://m.facebook.com/" }),
+      }),
+    );
+    const awsScan = await ingest(
+      makeHttp({
+        method: "POST",
+        path: "/webhooks/visit",
+        sourceIp: "198.51.100.51",
+        body: JSON.stringify({ ref: "instagram", path: "/", referrer: "https://m.facebook.com/" }),
+      }),
+    );
+    expect(JSON.parse(metaScan.body!)).toMatchObject({ ignored: true, reason: "datacenter_scanner" });
+    expect(JSON.parse(awsScan.body!)).toMatchObject({ ignored: true, reason: "datacenter_scanner" });
+    expect(queue.mainQueue).toHaveLength(0);
+
+    // Two REAL humans clicking public Instagram bio -> both warm visits, NOT "shared internally"
+    await ingest(
+      makeHttp({
+        method: "POST",
+        path: "/webhooks/visit",
+        sourceIp: "198.51.100.60",
+        body: JSON.stringify({ ref: "instagram", path: "/", visitorId: "real-ig-1" }),
+      }),
+    );
+    await ingest(
+      makeHttp({
+        method: "POST",
+        path: "/webhooks/visit",
+        sourceIp: "198.51.100.61",
+        body: JSON.stringify({ ref: "instagram", path: "/", visitorId: "real-ig-2" }),
+      }),
+    );
+
+    await processor({
+      Records: queue.mainQueue.map((m, idx) => toSqsRecord(`ig-${idx}`, m.body)),
+    });
+
+    expect(alerts).toHaveLength(2);
+    expect(alerts[1]!.formattedText).not.toContain("was shared!");
+    expect(alerts[1]!.formattedText).toContain("👀 Hey Roshan — your Instagram visitor just landed on /");
+  });
 });

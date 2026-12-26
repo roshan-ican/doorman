@@ -6,6 +6,8 @@ export interface GeoHint {
   country?: string;
   countryCode?: string;
   org?: string;
+  /** Raw ASN/network org name (used for crawler detection even if filtered from display). */
+  rawOrg?: string;
   /** Human-friendly display string, e.g. "🇺🇸 San Francisco, US" */
   display: string;
   source: "ip" | "timezone";
@@ -189,6 +191,7 @@ export class IpWhoisGeoLookup implements GeoLookup {
         return tzFallback;
       }
 
+      const rawOrg = data.connection?.org?.trim() || data.connection?.isp?.trim() || undefined;
       const org = cleanOrgHint(data.connection?.org);
       const hint: GeoHint = {
         city: data.city,
@@ -196,6 +199,7 @@ export class IpWhoisGeoLookup implements GeoLookup {
         country: data.country,
         countryCode: data.country_code,
         org,
+        rawOrg,
         display: `${flag ? `${flag} ` : ""}${place}`,
         source: "ip",
       };

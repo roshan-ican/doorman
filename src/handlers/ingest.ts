@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { APIGatewayProxyEventV2, APIGatewayProxyStructuredResultV2 } from "aws-lambda";
-import { isPreviewBot } from "../lib/bot-filter.js";
+import { isDatacenterScannerOrg, isPreviewBot } from "../lib/bot-filter.js";
 import { IpWhoisGeoLookup, type GeoLookup } from "../lib/geo.js";
 import { getHeader, getRawBody, jsonResponse } from "../lib/http.js";
 import { isNamedRef, normalizeVisitInput, parseDeviceInfo } from "../lib/intelligence.js";
@@ -266,6 +266,23 @@ async function handleVisitBeacon(
     sourceIp: event.requestContext.http.sourceIp,
     timezone: visit.timezone,
   });
+
+  // Ignore headless link-safety scanners (Meta, AWS, ByteDance, etc.) on passive page visits
+  const networkOrg = geoHint?.rawOrg ?? geoHint?.org;
+  if (normalized.action === "visit" && isDatacenterScannerOrg(networkOrg)) {
+    log.info("Ignored datacenter/link-scanner passive visit", {
+      ref: resolvedRef,
+      org: networkOrg,
+      location: geoHint?.display,
+    });
+    return jsonResponse(200, {
+      accepted: false,
+      ignored: true,
+      reason: "datacenter_scanner",
+      correlationId,
+    });
+  }
+
   const profile = await deps.store.recordVisitorActivity({
     ref: resolvedRef,
     visitorKey,
@@ -383,43 +400,52 @@ async function handleTrackedRedirect(
         const geoHint = await (deps.geo ?? new IpWhoisGeoLookup()).resolve({
           sourceIp: event.requestContext.http.sourceIp,
         });
-        const linkLabel = storedLink?.label ?? slug;
-        const profile = await deps.store.recordVisitorActivity({
-          ref: resolvedRef,
-          visitorKey,
-          kind: "redirect",
-          nowIso: receivedAt,
-          linkSlug: linkLabel,
-          journeyStep: `Opened ${linkLabel} (/r/${slug})`,
-          locationDisplay: geoHint?.display,
-          sessionGapSeconds: debounceSeconds,
-        });
-        const eventId = `redir_${slug}_${resolvedRef}_${visitorKey}_${Math.floor(now().getTime() / (debounceSeconds * 1000))}`;
-        const envelope: QueueEnvelope = {
-          correlationId,
-          source: "redirect-link",
-          eventId,
-          type: "redirect.click",
-          receivedAt,
-          payload: {
+        const networkOrg = geoHint?.rawOrg ?? geoHint?.org;
+        if (isDatacenterScannerOrg(networkOrg)) {
+          log.info("Redirected datacenter/link-scanner without alerting", {
             slug,
             ref: resolvedRef,
-            targetUrl,
-            ...(storedLink?.label ? { label: storedLink.label } : {}),
-            ...(referrer ? { referrer } : {}),
-            device: parseDeviceInfo(userAgent),
-            ...(geoHint?.display ? { location: geoHint.display } : {}),
-            ...(geoHint?.org ? { org: geoHint.org } : {}),
-            profile,
-          },
-        };
-        await deps.queue.enqueue(JSON.stringify(envelope), { correlationId });
-        log.info("Enqueued tracked redirect click", {
-          slug,
-          ref: resolvedRef,
-          visitCount: profile.visitCount,
-          eventId,
-        });
+            org: networkOrg,
+          });
+        } else {
+          const linkLabel = storedLink?.label ?? slug;
+          const profile = await deps.store.recordVisitorActivity({
+            ref: resolvedRef,
+            visitorKey,
+            kind: "redirect",
+            nowIso: receivedAt,
+            linkSlug: linkLabel,
+            journeyStep: `Opened ${linkLabel} (/r/${slug})`,
+            locationDisplay: geoHint?.display,
+            sessionGapSeconds: debounceSeconds,
+          });
+          const eventId = `redir_${slug}_${resolvedRef}_${visitorKey}_${Math.floor(now().getTime() / (debounceSeconds * 1000))}`;
+          const envelope: QueueEnvelope = {
+            correlationId,
+            source: "redirect-link",
+            eventId,
+            type: "redirect.click",
+            receivedAt,
+            payload: {
+              slug,
+              ref: resolvedRef,
+              targetUrl,
+              ...(storedLink?.label ? { label: storedLink.label } : {}),
+              ...(referrer ? { referrer } : {}),
+              device: parseDeviceInfo(userAgent),
+              ...(geoHint?.display ? { location: geoHint.display } : {}),
+              ...(geoHint?.org ? { org: geoHint.org } : {}),
+              profile,
+            },
+          };
+          await deps.queue.enqueue(JSON.stringify(envelope), { correlationId });
+          log.info("Enqueued tracked redirect click", {
+            slug,
+            ref: resolvedRef,
+            visitCount: profile.visitCount,
+            eventId,
+          });
+        }
       } else {
         log.info("Debounced repeated redirect click", { slug, ref: resolvedRef });
       }

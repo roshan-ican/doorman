@@ -45,8 +45,39 @@ const RESUME_PATH_LABELS: Record<string, string> = {
 
 const GENERIC_REFS = new Set(["organic", "direct", "resume-click", "unknown"]);
 
+/**
+ * Public broadcast/social bio channels where multiple unique visitors are normal
+ * followers — not "internal link sharing" inside a private company.
+ */
+const PUBLIC_CHANNEL_PREFIXES = [
+  "instagram",
+  "tiktok",
+  "threads",
+  "linkedin",
+  "twitter",
+  "x",
+  "github",
+  "substack",
+  "youtube",
+  "facebook",
+  "reddit",
+  "devto",
+  "medium",
+  "resume",
+  "portfolio",
+  "bio",
+  "hn",
+];
+
 export function isNamedRef(ref: string): boolean {
   return !GENERIC_REFS.has(ref.toLowerCase());
+}
+
+export function isPublicChannelRef(ref: string): boolean {
+  const lower = ref.trim().toLowerCase();
+  return PUBLIC_CHANNEL_PREFIXES.some(
+    (prefix) => lower === prefix || lower.startsWith(`${prefix}-`) || lower.startsWith(`${prefix}_`),
+  );
 }
 
 /**
@@ -218,6 +249,7 @@ export function buildVisitAlert(params: {
 }): ScoredAlert {
   const refName = formatRefName(params.baseRef);
   const named = isNamedRef(params.baseRef);
+  const publicChannel = isPublicChannelRef(params.baseRef);
   const visitCount = Number(params.profile?.visitCount ?? 1);
   const cvClickCount = Number(params.profile?.cvClickCount ?? (params.action === "cv_click" ? 1 : 0));
   const ctaClickCount = Number(
@@ -234,7 +266,9 @@ export function buildVisitAlert(params: {
   const isNewVisitor = Boolean(params.profile?.isNewVisitor ?? visitCount <= 1);
   const gap = formatReturnGap(params.profile?.previousSeenAt, params.receivedAt);
   const isReturning = visitCount >= 2 || Boolean(gap);
-  const isForwarded = named && isNewVisitor && refUniqueVisitors >= 2;
+  // Only flag "internal link sharing" for private/company refs (e.g. stripe, stealth-fintech),
+  // NOT public bio links (instagram, tiktok, threads, linkedin) where many people click normally.
+  const isForwarded = named && !publicChannel && isNewVisitor && refUniqueVisitors >= 2;
   const referrerHost = formatReferrerHost(params.referrer);
   const resolvedLocation = params.location ?? params.profile?.lastLocation;
 
