@@ -110,6 +110,55 @@ describe("Control Lambda handler", () => {
     const fupBody = JSON.parse(fupRes.body!) as { followup: { dueAt: string } };
     expect(fupBody.followup.dueAt).toBe("2026-12-27T12:00:00.000Z");
   });
+
+  it("manages tracked redirect links (create, list, delete) and rejects non-http URLs", async () => {
+    const store = new InMemoryDoormanStore();
+    const handler = createControlHandler({
+      store,
+      secrets: new StaticSecretProvider({ "/doorman/control-api-key": apiKey }),
+      controlApiKeyParam: "/doorman/control-api-key",
+      loggerFactory: (base) => createLogger(base, () => {}),
+    });
+
+    const bad = await handler(
+      ctrlEvent({
+        method: "POST",
+        path: "/links",
+        body: JSON.stringify({ slug: "evil", targetUrl: "javascript:alert(1)" }),
+        apiKey,
+      }),
+    );
+    expect(bad.statusCode).toBe(400);
+
+    const created = await handler(
+      ctrlEvent({
+        method: "POST",
+        path: "/links",
+        body: JSON.stringify({
+          slug: "github",
+          targetUrl: "https://github.com/roshan-ican",
+          label: "GitHub",
+        }),
+        apiKey,
+      }),
+    );
+    expect(created.statusCode).toBe(201);
+
+    const listed = await handler(ctrlEvent({ method: "GET", path: "/links", apiKey }));
+    expect(listed.statusCode).toBe(200);
+    expect(JSON.parse(listed.body!)).toMatchObject({
+      count: 1,
+      items: [{ slug: "github", targetUrl: "https://github.com/roshan-ican", label: "GitHub" }],
+    });
+
+    const deleted = await handler(ctrlEvent({ method: "DELETE", path: "/links/github", apiKey }));
+    expect(deleted.statusCode).toBe(200);
+
+    const deletedAgain = await handler(
+      ctrlEvent({ method: "DELETE", path: "/links/github", apiKey }),
+    );
+    expect(deletedAgain.statusCode).toBe(404);
+  });
 });
 
 describe("Scheduler Lambda handler", () => {

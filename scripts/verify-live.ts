@@ -94,7 +94,37 @@ async function main() {
   console.log("   Unauth /inbox (expect 401):", unauth.status);
   console.log("   Auth /inbox (expect 200):", auth.status, await auth.text());
 
-  console.log("\nLive verification complete! Check Telegram for 2 alerts (1 webhook + 1 visit) and CloudWatch Logs for redacted JSON.");
+  console.log("7. Verifying tracked redirect link (/links + GET /r/verify-github?ref=live)...");
+  const linkRes = await fetch(`${controlUrl}/links`, {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-api-key": controlApiKey },
+    body: JSON.stringify({
+      slug: "verify-github",
+      targetUrl: "https://github.com/roshan-ican",
+      label: "Verify GitHub",
+    }),
+  });
+  console.log("   POST /links:", linkRes.status, await linkRes.text());
+
+  const redirRes = await fetch(`${ingestUrl}/r/verify-github?ref=live`, {
+    redirect: "manual",
+    headers: { "user-agent": "Mozilla/5.0" },
+  });
+  console.log(
+    "   GET /r/verify-github?ref=live (expect 302):",
+    redirRes.status,
+    "->",
+    redirRes.headers.get("location"),
+  );
+
+  await fetch(`${controlUrl}/links/verify-github`, {
+    method: "DELETE",
+    headers: { "x-api-key": controlApiKey },
+  });
+
+  console.log(
+    "\nLive verification complete! Check Telegram for 3 alerts (1 webhook + 1 visit + 1 redirect) and CloudWatch Logs for redacted JSON.",
+  );
 }
 
 main().catch((err) => {

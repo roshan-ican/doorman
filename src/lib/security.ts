@@ -77,16 +77,23 @@ export function verifyApiKey(provided: string | undefined, expected: string): bo
 }
 
 /**
- * Produces a non-reversible visitor fingerprint for visit debouncing
- * without persisting raw IP addresses in DynamoDB.
+ * Produces a non-reversible visitor fingerprint without persisting raw IPs.
+ * Prioritizes persistent `visitorId` (cross-day browser ID), then falls back
+ * to hashed `IP + User-Agent` (works across tabs & PDF redirect clicks),
+ * and finally `sessionId` if neither IP nor visitorId is available.
  */
 export function hashVisitorKey(parts: {
+  visitorId?: string;
   sessionId?: string;
   sourceIp?: string;
   userAgent?: string;
 }): string {
-  const basis = parts.sessionId
-    ? `sid:${parts.sessionId}`
-    : `ipua:${parts.sourceIp ?? "unknown"}|${parts.userAgent ?? "unknown"}`;
+  const basis = parts.visitorId
+    ? `vid:${parts.visitorId}`
+    : parts.sourceIp
+      ? `ipua:${parts.sourceIp}|${parts.userAgent ?? "unknown"}`
+      : parts.sessionId
+        ? `sid:${parts.sessionId}`
+        : `ua:${parts.userAgent ?? "unknown"}`;
   return createHash("sha256").update(basis, "utf8").digest("hex").slice(0, 24);
 }

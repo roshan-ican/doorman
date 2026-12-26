@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { APIGatewayProxyEventV2, APIGatewayProxyStructuredResultV2 } from "aws-lambda";
 import { getHeader, getRawBody, jsonResponse } from "../lib/http.js";
 import { createLogger, type Logger } from "../lib/logger.js";
-import { AckEventSchema, CreateFollowupSchema } from "../lib/schemas.js";
+import { AckEventSchema, CreateFollowupSchema, CreateRedirectLinkSchema } from "../lib/schemas.js";
 import { verifyApiKey } from "../lib/security.js";
 import { SsmSecretProvider, type SecretProvider } from "../lib/ssm.js";
 import { DynamoDoormanStore, type DoormanStore } from "../lib/store.js";
@@ -108,6 +108,53 @@ export function createControlHandler(deps: ControlDependencies) {
       }
       log.info("Acknowledged inbox event", { eventId });
       return jsonResponse(200, { acked: true, eventId, correlationId });
+    }
+
+    if (method === "GET" && path === "/links") {
+      const items = await deps.store.listRedirectLinks(100);
+      log.info("Listed redirect links", { count: items.length });
+      return jsonResponse(200, { items, count: items.length, correlationId });
+    }
+
+    if (method === "POST" && path === "/links") {
+      let raw: unknown;
+      try {
+        raw = JSON.parse(getRawBody(event));
+      } catch {
+        return jsonResponse(400, { error: "invalid_json", correlationId });
+      }
+      const parsed = CreateRedirectLinkSchema.safeParse(raw);
+      if (!parsed.success) {
+        return jsonResponse(400, {
+          error: "validation_failed",
+          issues: parsed.error.issues.map((i) => ({ path: i.path.join("."), message: i.message })),
+          correlationId,
+        });
+      }
+
+      const existing = await deps.store.getRedirectLink(parsed.data.slug);
+      const nowIso = now().toISOString();
+      const record = {
+        slug: parsed.data.slug,
+        targetUrl: parsed.data.targetUrl,
+        label: parsed.data.label,
+        createdAt: existing?.createdAt ?? nowIso,
+        updatedAt: nowIso,
+      };
+      await deps.store.putRedirectLink(record);
+      log.info("Saved tracked redirect link", { slug: record.slug, targetUrl: record.targetUrl });
+      return jsonResponse(existing ? 200 : 201, { link: record, correlationId });
+    }
+
+    const deleteLinkMatch = path.match(/^\/links\/([^/]+)$/);
+    if (method === "DELETE" && deleteLinkMatch?.[1]) {
+      const slug = decodeURIComponent(deleteLinkMatch[1]);
+      const deleted = await deps.store.deleteRedirectLink(slug);
+      if (!deleted) {
+        return jsonResponse(404, { error: "link_not_found", slug, correlationId });
+      }
+      log.info("Deleted tracked redirect link", { slug });
+      return jsonResponse(200, { deleted: true, slug, correlationId });
     }
 
     return jsonResponse(404, { error: "not_found", correlationId });

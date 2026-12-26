@@ -141,3 +141,18 @@ Drop this 5-line snippet into any static site or demo page (fires only when `?re
 })();
 </script>
 ```
+
+---
+
+## Tracked Redirect Links (`GET /r/{slug}?ref=<tag>`)
+
+For links to third-party sites (GitHub, LinkedIn, etc.) in your resume PDF or outreach emails, register allowlisted redirect slugs via the Control URL (no open redirects allowed):
+
+```bash
+curl -X POST "$DOORMAN_CONTROL_URL/links" \
+  -H "content-type: application/json" \
+  -H "x-api-key: $DOORMAN_CONTROL_API_KEY" \
+  -d '{"slug":"github","targetUrl":"https://github.com/roshan-ican","label":"GitHub"}'
+```
+
+Then put `https://<ingest-url>/r/github?ref=resume` (or `?ref=stripe`) in your resume. Preview bots still get a `302` redirect with zero alert; real clicks alert Telegram once per 30-minute debounce window.

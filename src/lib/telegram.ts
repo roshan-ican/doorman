@@ -5,6 +5,8 @@ export interface AlertMessage {
   type: string;
   correlationId: string;
   summary: string;
+  /** Optional pre-formatted human-readable alert body (used for visitor & link intelligence). */
+  formattedText?: string;
 }
 
 export interface Notifier {
@@ -30,15 +32,17 @@ export class TelegramNotifier implements Notifier {
 
   async sendAlert(message: AlertMessage): Promise<void> {
     const { botToken, chatId } = await this.getCredentials();
-    const text = [
-      `[Doorman] ${message.title}`,
-      `Source: ${message.source} | Type: ${message.type}`,
-      `Event: ${message.eventId}`,
-      `Correlation: ${message.correlationId}`,
-      message.summary ? `\n${message.summary}` : "",
-    ]
-      .filter(Boolean)
-      .join("\n");
+    const text =
+      message.formattedText ??
+      [
+        `[Doorman] ${message.title}`,
+        `Source: ${message.source} | Type: ${message.type}`,
+        `Event: ${message.eventId}`,
+        `Correlation: ${message.correlationId}`,
+        message.summary ? `\n${message.summary}` : "",
+      ]
+        .filter(Boolean)
+        .join("\n");
 
     const url = `https://api.telegram.org/bot${botToken}/sendMessage`;
     const response = await this.fetchImpl(url, {

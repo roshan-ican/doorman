@@ -130,4 +130,42 @@ describe("Processor Lambda handler", () => {
     expect(secondAttempt.batchItemFailures).toEqual([]);
     expect(alerts).toHaveLength(1);
   });
+
+  it("formats redirect.click events into clear Telegram alerts", async () => {
+    const store = new InMemoryDoormanStore();
+    const queue = new InMemoryQueueClient();
+    const alerts: AlertMessage[] = [];
+    const handler = createProcessorHandler({
+      store,
+      queue,
+      notifier: {
+        async sendAlert(msg) {
+          alerts.push(msg);
+        },
+      },
+      loggerFactory: (base) => createLogger(base, () => {}),
+    });
+
+    const body = JSON.stringify({
+      correlationId: "corr_redir",
+      source: "redirect-link",
+      eventId: "redir_github_resume_abc_1",
+      type: "redirect.click",
+      receivedAt: new Date().toISOString(),
+      payload: {
+        slug: "github",
+        ref: "resume",
+        targetUrl: "https://github.com/roshan-ican",
+        label: "GitHub",
+      },
+    });
+
+    const res = await handler({ Records: [sqsRecord("m-redir", body)] });
+    expect(res.batchItemFailures).toEqual([]);
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0]!.title).toContain("Hey Roshan");
+    expect(alerts[0]!.title).toContain("GitHub");
+    expect(alerts[0]!.summary).toContain("https://github.com/roshan-ican");
+    expect(alerts[0]!.summary).toContain("/r/github?ref=resume");
+  });
 });

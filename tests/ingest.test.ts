@@ -11,12 +11,14 @@ function makeEvent(params: {
   path: string;
   body?: string;
   headers?: Record<string, string>;
+  queryStringParameters?: Record<string, string>;
 }): APIGatewayProxyEventV2 {
   return {
     version: "2.0",
     routeKey: "$default",
     rawPath: params.path,
     rawQueryString: "",
+    queryStringParameters: params.queryStringParameters,
     headers: params.headers ?? {},
     body: params.body,
     isBase64Encoded: false,
@@ -52,6 +54,9 @@ describe("Ingest Lambda handler", () => {
       queue,
       secrets: new StaticSecretProvider({ "/doorman/webhook-secret": secret }),
       webhookSecretParam: "/doorman/webhook-secret",
+      redirectTargets: {
+        github: "https://github.com/roshan-ican",
+      },
       loggerFactory: (base) => createLogger(base, () => {}),
     });
     return { store, queue, handler };
@@ -191,5 +196,74 @@ describe("Ingest Lambda handler", () => {
     expect(JSON.parse(bot.body!)).toMatchObject({ ignored: true, reason: "bot" });
 
     expect(queue.mainQueue).toHaveLength(1);
+  });
+
+  it("redirects /r/{slug}?ref=... with 302, alerts once, debounces repeats, and ignores bots", async () => {
+    const { store, queue, handler } = setup();
+    await store.putRedirectLink({
+      slug: "linkedin",
+      targetUrl: "https://www.linkedin.com/in/roshan",
+      label: "LinkedIn Profile",
+      createdAt: "2026-12-26T00:00:00.000Z",
+      updatedAt: "2026-12-26T00:00:00.000Z",
+    });
+
+    // Dynamic link from store
+    const real = await handler(
+      makeEvent({
+        method: "GET",
+        path: "/r/linkedin",
+        queryStringParameters: { ref: "resume-stripe" },
+        headers: { "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X) Safari/605.1" },
+      }),
+    );
+    expect(real.statusCode).toBe(302);
+    expect(real.headers?.location).toBe("https://www.linkedin.com/in/roshan");
+    expect(queue.mainQueue).toHaveLength(1);
+    expect(JSON.parse(queue.mainQueue[0]!.body)).toMatchObject({
+      source: "redirect-link",
+      type: "redirect.click",
+      payload: {
+        slug: "linkedin",
+        ref: "resume-stripe",
+        targetUrl: "https://www.linkedin.com/in/roshan",
+        label: "LinkedIn Profile",
+      },
+    });
+
+    // Repeat click from same visitor within debounce window -> still 302, no second alert
+    const repeat = await handler(
+      makeEvent({
+        method: "GET",
+        path: "/r/linkedin",
+        queryStringParameters: { ref: "resume-stripe" },
+        headers: { "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X) Safari/605.1" },
+      }),
+    );
+    expect(repeat.statusCode).toBe(302);
+    expect(queue.mainQueue).toHaveLength(1);
+
+    // Preview bot -> still 302 so link previews work, zero alert
+    const bot = await handler(
+      makeEvent({
+        method: "GET",
+        path: "/r/github",
+        queryStringParameters: { ref: "resume" },
+        headers: { "user-agent": "LinkedInBot/1.0" },
+      }),
+    );
+    expect(bot.statusCode).toBe(302);
+    expect(bot.headers?.location).toBe("https://github.com/roshan-ican");
+    expect(queue.mainQueue).toHaveLength(1);
+
+    // Unknown slug -> 404 (no open redirect)
+    const unknown = await handler(
+      makeEvent({
+        method: "GET",
+        path: "/r/unknown-slug",
+        queryStringParameters: { ref: "resume" },
+      }),
+    );
+    expect(unknown.statusCode).toBe(404);
   });
 });

@@ -1,4 +1,11 @@
 import type { SQSBatchItemFailure, SQSBatchResponse, SQSEvent, SQSRecord } from "aws-lambda";
+import {
+  buildRedirectAlert,
+  buildVisitAlert,
+  normalizeVisitInput,
+  type VisitAction,
+  type VisitorProfileSnapshot,
+} from "../lib/intelligence.js";
 import { createLogger, type Logger } from "../lib/logger.js";
 import { SqsQueueClient, type QueueClient } from "../lib/queue.js";
 import { QueueEnvelopeSchema, type QueueEnvelope } from "../lib/schemas.js";
@@ -96,16 +103,15 @@ export function createProcessorHandler(deps: ProcessorDependencies) {
         }
 
         try {
+          const alertContent = formatAlertContent(envelope);
           await deps.notifier.sendAlert({
-            title:
-              envelope.type === "tagged_link.visit"
-                ? `Tagged Visit (?ref=${String(envelope.payload.ref ?? "unknown")})`
-                : `Webhook Received (${envelope.source})`,
+            title: alertContent.title,
             source: envelope.source,
             eventId: envelope.eventId,
             type: envelope.type,
             correlationId: envelope.correlationId,
-            summary: formatSummary(envelope),
+            summary: alertContent.summary,
+            formattedText: alertContent.formattedText,
           });
           itemLog.info("Event stored and single alert delivered");
         } catch (notifyErr) {
@@ -146,17 +152,77 @@ function parseEnvelope(
   return { ok: true, envelope: parsed.data };
 }
 
-function formatSummary(envelope: QueueEnvelope): string {
+function formatAlertContent(envelope: QueueEnvelope): {
+  title: string;
+  summary: string;
+  formattedText?: string;
+} {
   if (envelope.type === "tagged_link.visit") {
-    const ref = String(envelope.payload.ref ?? "unknown");
+    const rawRef = String(envelope.payload.ref ?? "unknown");
     const path = String(envelope.payload.path ?? "/");
-    const referrer = String(envelope.payload.referrer ?? "");
-    return `Ref: ${ref}\nPath: ${path}${referrer ? `\nReferrer: ${referrer}` : ""}`;
+    const rawAction = envelope.payload.action as VisitAction | undefined;
+    const rawLabel = envelope.payload.label ? String(envelope.payload.label) : undefined;
+    const normalized = normalizeVisitInput({
+      ref: rawRef,
+      path,
+      action: rawAction,
+      label: rawLabel,
+    });
+    const profile = envelope.payload.profile as Partial<VisitorProfileSnapshot> | undefined;
+    const scored = buildVisitAlert({
+      baseRef: normalized.baseRef,
+      path,
+      action: normalized.action,
+      label: normalized.label,
+      referrer: envelope.payload.referrer ? String(envelope.payload.referrer) : undefined,
+      device: envelope.payload.device ? String(envelope.payload.device) : undefined,
+      timezone: envelope.payload.timezone ? String(envelope.payload.timezone) : undefined,
+      location: envelope.payload.location ? String(envelope.payload.location) : undefined,
+      org: envelope.payload.org ? String(envelope.payload.org) : undefined,
+      receivedAt: envelope.receivedAt,
+      profile,
+    });
+    return {
+      title: scored.title,
+      summary: scored.summary,
+      formattedText: scored.formattedText,
+    };
+  }
+
+  if (envelope.type === "redirect.click") {
+    const slug = String(envelope.payload.slug ?? "unknown");
+    const ref = String(envelope.payload.ref ?? "direct");
+    const targetUrl = String(envelope.payload.targetUrl ?? "");
+    const label = envelope.payload.label ? String(envelope.payload.label) : undefined;
+    const referrer = envelope.payload.referrer ? String(envelope.payload.referrer) : undefined;
+    const device = envelope.payload.device ? String(envelope.payload.device) : undefined;
+    const location = envelope.payload.location ? String(envelope.payload.location) : undefined;
+    const org = envelope.payload.org ? String(envelope.payload.org) : undefined;
+    const profile = envelope.payload.profile as Partial<VisitorProfileSnapshot> | undefined;
+    const scored = buildRedirectAlert({
+      slug,
+      ref,
+      targetUrl,
+      label,
+      referrer,
+      device,
+      location,
+      org,
+      receivedAt: envelope.receivedAt,
+      profile,
+    });
+    return {
+      title: scored.title,
+      summary: scored.summary,
+      formattedText: scored.formattedText,
+    };
   }
 
   const keys = Object.keys(envelope.payload).slice(0, 6);
-  if (keys.length === 0) return "No payload fields.";
-  return `Fields: ${keys.join(", ")}`;
+  return {
+    title: `Webhook Received (${envelope.source})`,
+    summary: keys.length === 0 ? "No payload fields." : `Fields: ${keys.join(", ")}`,
+  };
 }
 
 let cachedHandler: ReturnType<typeof createProcessorHandler> | undefined;

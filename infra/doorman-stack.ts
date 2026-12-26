@@ -25,7 +25,31 @@ export interface DoormanStackProps extends cdk.StackProps {
   allowedVisitOrigins?: string[];
   /** Optional external URL to ping every 5 minutes (defaults to Ingest /health). */
   healthCheckUrl?: string;
+  /** Optional static fallback map of slug -> targetUrl for GET /r/{slug}?ref=... */
+  redirectTargets?: Record<string, string>;
+  /**
+   * Set true only on AWS accounts whose Lambda concurrency quota exceeds the
+   * default new-account limit of 10 (AWS requires >=10 unreserved executions).
+   */
+  enableReservedConcurrency?: boolean;
 }
+
+const DEFAULT_REDIRECT_TARGETS: Record<string, string> = {
+  github: "https://github.com/roshan-ican",
+  linkedin: "https://www.linkedin.com/in/roshan-ican/",
+  portfolio: "https://roshansahani.dev/?ref=resume",
+  cal: "https://cal.com/roshan-ican-ysw53g/15min",
+  resume: "https://drive.google.com/file/d/1tfBjHOpDSMxA-Xmlefhp7PyyAj5BYI3q/view",
+  "lambda-payments": "https://github.com/roshan-ican/lambda-launch-ready",
+  codemap: "https://github.com/roshan-ican/codemap",
+  eleven11: "https://apps.apple.com/in/app/eleven11-app/id6755789328",
+  substack: "https://substack.com/@rareissme",
+  devto: "https://dev.to/roshan_ican",
+  x: "https://x.com/IamMuha51906610",
+  instagram: "https://www.instagram.com/studio.roshan.dev/",
+  tiktok: "https://www.tiktok.com/@studio.roshan.dev",
+  leetcode: "https://leetcode.com/u/roshan_ican/",
+};
 
 export class DoormanStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props: DoormanStackProps = {}) {
@@ -93,7 +117,9 @@ export class DoormanStack extends cdk.Stack {
         architecture: lambda.Architecture.ARM_64,
         memorySize: opts.memorySize,
         timeout: cdk.Duration.seconds(opts.timeoutSeconds),
-        reservedConcurrentExecutions: opts.reservedConcurrency,
+        ...(props.enableReservedConcurrency
+          ? { reservedConcurrentExecutions: opts.reservedConcurrency }
+          : {}),
         logGroup,
         environment: {
           NODE_OPTIONS: "--enable-source-maps",
@@ -102,7 +128,7 @@ export class DoormanStack extends cdk.Stack {
         },
         bundling: {
           format: OutputFormat.ESM,
-          minify: true,
+          minify: false,
           sourceMap: true,
           target: "node22",
           // Node 22 Lambda runtime already ships AWS SDK v3
@@ -132,6 +158,10 @@ export class DoormanStack extends cdk.Stack {
         DLQ_URL: dlq.queueUrl,
         WEBHOOK_SECRET_PARAM: `${ssmPrefix}/webhook-secret`,
         VISIT_DEBOUNCE_SECONDS: "1800",
+        REDIRECT_TARGETS_JSON: JSON.stringify({
+          ...DEFAULT_REDIRECT_TARGETS,
+          ...(props.redirectTargets ?? {}),
+        }),
       },
     });
 
