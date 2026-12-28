@@ -207,6 +207,15 @@ export class InMemoryDoormanStore implements DoormanStore {
     this.followups.set(followup.followupId, { ...followup });
   }
 
+  async listFollowups(limit = 50): Promise<FollowupRecord[]> {
+    return Array.from(this.followups.values())
+      .sort((a, b) => {
+        if (a.status !== b.status) return a.status === "PENDING" ? -1 : 1;
+        return a.dueAt.localeCompare(b.dueAt);
+      })
+      .slice(0, limit);
+  }
+
   async listDueFollowups(nowIso: string, limit = 25): Promise<FollowupRecord[]> {
     return Array.from(this.followups.values())
       .filter((f) => f.status === "PENDING" && f.dueAt <= nowIso)

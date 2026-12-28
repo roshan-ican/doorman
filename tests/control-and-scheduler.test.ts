@@ -109,6 +109,22 @@ describe("Control Lambda handler", () => {
     expect(fupRes.statusCode).toBe(201);
     const fupBody = JSON.parse(fupRes.body!) as { followup: { dueAt: string } };
     expect(fupBody.followup.dueAt).toBe("2026-12-27T12:00:00.000Z");
+
+    const listFupRes = await handler(ctrlEvent({ method: "GET", path: "/followups", apiKey }));
+    expect(listFupRes.statusCode).toBe(200);
+    expect(JSON.parse(listFupRes.body!)).toMatchObject({ count: 1, pendingCount: 1 });
+
+    const statsRes = await handler(ctrlEvent({ method: "GET", path: "/stats", apiKey }));
+    expect(statsRes.statusCode).toBe(200);
+    const statsBody = JSON.parse(statsRes.body!) as {
+      stats: { totalEvents: number; ackedCount: number; pendingFollowups: number; healthStatus: string };
+    };
+    expect(statsBody.stats).toMatchObject({
+      totalEvents: 1,
+      ackedCount: 1,
+      pendingFollowups: 1,
+      healthStatus: "healthy",
+    });
   });
 
   it("manages tracked redirect links (create, list, delete) and rejects non-http URLs", async () => {

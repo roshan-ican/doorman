@@ -156,3 +156,19 @@ curl -X POST "$DOORMAN_CONTROL_URL/links" \
 ```
 
 Then put `https://<ingest-url>/r/github?ref=resume` (or `?ref=stripe`) in your resume. Preview bots still get a `302` redirect with zero alert; real clicks alert Telegram once per 30-minute debounce window.
+
+---
+
+## Control UI (`web/` — Next.js)
+
+A lightweight, responsive Next.js cockpit built on the Doorman Telemetry System (light + dark mode, `T` shortcut) for monitoring `?ref=` lead sources, triaging the live inbox, scheduling 48h reminders, and checking SQS DLQ depth.
+
+```bash
+cd web
+cp .env.example .env.local   # Set DOORMAN_CONTROL_URL + DOORMAN_CONTROL_API_KEY (or DOORMAN_TABLE_NAME)
+npm install
+npm run dev
+```
+
+Without `.env.local`, the UI boots in **Demo Mode** so you can preview all interactions immediately before connecting your live AWS deployment.
+

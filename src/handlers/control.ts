@@ -1,20 +1,168 @@
 import { randomUUID } from "node:crypto";
+import { GetQueueAttributesCommand, SQSClient } from "@aws-sdk/client-sqs";
 import type { APIGatewayProxyEventV2, APIGatewayProxyStructuredResultV2 } from "aws-lambda";
 import { getHeader, getRawBody, jsonResponse } from "../lib/http.js";
 import { createLogger, type Logger } from "../lib/logger.js";
 import { AckEventSchema, CreateFollowupSchema, CreateRedirectLinkSchema } from "../lib/schemas.js";
 import { verifyApiKey } from "../lib/security.js";
 import { SsmSecretProvider, type SecretProvider } from "../lib/ssm.js";
-import { DynamoDoormanStore, type DoormanStore } from "../lib/store.js";
+import { DynamoDoormanStore, type DoormanStore, type InboxEventRecord } from "../lib/store.js";
 
 const DEFAULT_FOLLOWUP_HOURS = 48;
+
+export interface QueueDepthProvider {
+  getDepths(): Promise<{ mainQueueDepth: number; dlqDepth: number }>;
+}
+
+class SqsQueueDepthProvider implements QueueDepthProvider {
+  private readonly client: SQSClient;
+
+  constructor(
+    private readonly queueUrl?: string,
+    private readonly dlqUrl?: string,
+    client?: SQSClient,
+  ) {
+    this.client = client ?? new SQSClient({});
+  }
+
+  async getDepths(): Promise<{ mainQueueDepth: number; dlqDepth: number }> {
+    const readCount = async (url?: string): Promise<number> => {
+      if (!url) return 0;
+      try {
+        const res = await this.client.send(
+          new GetQueueAttributesCommand({
+            QueueUrl: url,
+            AttributeNames: ["ApproximateNumberOfMessages"],
+          }),
+        );
+        return Number(res.Attributes?.ApproximateNumberOfMessages ?? 0);
+      } catch {
+        return 0;
+      }
+    };
+
+    const [mainQueueDepth, dlqDepth] = await Promise.all([
+      readCount(this.queueUrl),
+      readCount(this.dlqUrl),
+    ]);
+    return { mainQueueDepth, dlqDepth };
+  }
+}
 
 export interface ControlDependencies {
   store: DoormanStore;
   secrets: SecretProvider;
   controlApiKeyParam: string;
+  queueDepths?: QueueDepthProvider;
   loggerFactory?: (base: Record<string, unknown>) => Logger;
   now?: () => Date;
+}
+
+export function aggregateStats(
+  events: InboxEventRecord[],
+  pendingFollowups: number,
+  depths: { mainQueueDepth: number; dlqDepth: number },
+  now: Date,
+) {
+  const unreadCount = events.filter((e) => e.status === "UNREAD").length;
+  const ackedEvents = events.filter((e) => e.status === "ACKED");
+
+  // Average ack latency in seconds
+  const ackDurationsSec = ackedEvents
+    .map((e) => {
+      if (!e.ackedAt) return null;
+      const diff = (new Date(e.ackedAt).getTime() - new Date(e.receivedAt).getTime()) / 1000;
+      return Number.isFinite(diff) && diff >= 0 ? diff : null;
+    })
+    .filter((v): v is number => v !== null);
+
+  const avgAckSeconds =
+    ackDurationsSec.length > 0
+      ? Math.round(ackDurationsSec.reduce((a, b) => a + b, 0) / ackDurationsSec.length)
+      : 0;
+
+  // Group by ?ref= tag (or source for webhooks)
+  const sourceMap = new Map<
+    string,
+    { key: string; source: string; clicks: number; unread: number; acked: number; hot: number }
+  >();
+
+  let hotLeadsWaiting = 0;
+
+  for (const ev of events) {
+    const refVal = typeof ev.payload.ref === "string" && ev.payload.ref ? `?ref=${ev.payload.ref}` : ev.source;
+    const isHot =
+      ev.type === "tagged_link.visit" ||
+      String(ev.payload.path ?? "").toLowerCase().includes("resume") ||
+      String(ev.payload.path ?? "").toLowerCase().includes("cv") ||
+      Boolean(ev.payload.repeat);
+
+    if (ev.status === "UNREAD" && isHot) {
+      hotLeadsWaiting += 1;
+    }
+
+    const entry = sourceMap.get(refVal) ?? {
+      key: refVal,
+      source: ev.source,
+      clicks: 0,
+      unread: 0,
+      acked: 0,
+      hot: 0,
+    };
+    entry.clicks += 1;
+    if (ev.status === "UNREAD") entry.unread += 1;
+    else entry.acked += 1;
+    if (isHot) entry.hot += 1;
+    sourceMap.set(refVal, entry);
+  }
+
+  const topSources = Array.from(sourceMap.values()).sort((a, b) => b.clicks - a.clicks).slice(0, 10);
+
+  // Last 7 days daily buckets
+  const dayNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+  const dailySeries: Array<{
+    date: string;
+    label: string;
+    visits: number;
+    webhooks: number;
+    total: number;
+  }> = [];
+
+  for (let offset = 6; offset >= 0; offset--) {
+    const d = new Date(now.getTime() - offset * 24 * 60 * 60 * 1000);
+    const dateKey = d.toISOString().slice(0, 10);
+    dailySeries.push({
+      date: dateKey,
+      label: dayNames[d.getUTCDay()] ?? "",
+      visits: 0,
+      webhooks: 0,
+      total: 0,
+    });
+  }
+
+  const dayIndex = new Map(dailySeries.map((b) => [b.date, b]));
+  for (const ev of events) {
+    const bucket = dayIndex.get(ev.receivedAt.slice(0, 10));
+    if (!bucket) continue;
+    if (ev.type === "tagged_link.visit") bucket.visits += 1;
+    else bucket.webhooks += 1;
+    bucket.total += 1;
+  }
+
+  return {
+    totalEvents: events.length,
+    unreadCount,
+    ackedCount: ackedEvents.length,
+    hotLeadsWaiting,
+    avgAckSeconds,
+    pendingFollowups,
+    topSources,
+    dailySeries,
+    dlqDepth: depths.dlqDepth,
+    mainQueueDepth: depths.mainQueueDepth,
+    healthStatus: depths.dlqDepth === 0 ? "healthy" : "degraded",
+    generatedAt: now.toISOString(),
+  };
 }
 
 export function createControlHandler(deps: ControlDependencies) {
@@ -42,12 +190,33 @@ export function createControlHandler(deps: ControlDependencies) {
       return jsonResponse(401, { error: "unauthorized", correlationId });
     }
 
+    if (method === "GET" && path === "/stats") {
+      const [events, followups, depths] = await Promise.all([
+        deps.store.listInboxEvents(200),
+        deps.store.listFollowups(100),
+        deps.queueDepths
+          ? deps.queueDepths.getDepths()
+          : Promise.resolve({ mainQueueDepth: 0, dlqDepth: 0 }),
+      ]);
+      const pendingFollowups = followups.filter((f) => f.status === "PENDING").length;
+      const stats = aggregateStats(events, pendingFollowups, depths, now());
+      log.info("Computed gateway stats", { totalEvents: stats.totalEvents, dlqDepth: stats.dlqDepth });
+      return jsonResponse(200, { stats, correlationId });
+    }
+
     if (method === "GET" && path === "/inbox") {
       const limitParam = Number(event.queryStringParameters?.limit ?? 50);
       const limit = Number.isFinite(limitParam) ? Math.min(Math.max(limitParam, 1), 100) : 50;
       const items = await deps.store.listInboxEvents(limit);
       log.info("Listed inbox events", { count: items.length });
       return jsonResponse(200, { items, count: items.length, correlationId });
+    }
+
+    if (method === "GET" && path === "/followups") {
+      const items = await deps.store.listFollowups(50);
+      const pendingCount = items.filter((f) => f.status === "PENDING").length;
+      log.info("Listed follow-ups", { count: items.length, pendingCount });
+      return jsonResponse(200, { items, count: items.length, pendingCount, correlationId });
     }
 
     if (method === "POST" && path === "/followups") {
@@ -171,6 +340,7 @@ export const handler = async (
       store: new DynamoDoormanStore(process.env.TABLE_NAME ?? ""),
       secrets: new SsmSecretProvider(),
       controlApiKeyParam: process.env.CONTROL_API_KEY_PARAM ?? "/doorman/control-api-key",
+      queueDepths: new SqsQueueDepthProvider(process.env.QUEUE_URL, process.env.DLQ_URL),
     });
   }
   return cachedHandler(event);

@@ -98,6 +98,7 @@ export interface DoormanStore {
   ackEvent(eventId: string, note?: string): Promise<boolean>;
 
   createFollowup(followup: FollowupRecord): Promise<void>;
+  listFollowups(limit?: number): Promise<FollowupRecord[]>;
   listDueFollowups(nowIso: string, limit?: number): Promise<FollowupRecord[]>;
   markFollowupAlerted(followupId: string): Promise<boolean>;
 
@@ -481,6 +482,45 @@ export class DynamoDoormanStore implements DoormanStore {
         },
       }),
     );
+  }
+
+  async listFollowups(limit = 50): Promise<FollowupRecord[]> {
+    const [pendingRes, alertedRes] = await Promise.all([
+      this.doc.send(
+        new QueryCommand({
+          TableName: this.tableName,
+          IndexName: "GSI1",
+          KeyConditionExpression: "GSI1PK = :pk",
+          ExpressionAttributeValues: { ":pk": "FOLLOWUP#PENDING" },
+          Limit: limit,
+        }),
+      ),
+      this.doc.send(
+        new QueryCommand({
+          TableName: this.tableName,
+          IndexName: "GSI1",
+          KeyConditionExpression: "GSI1PK = :pk",
+          ExpressionAttributeValues: { ":pk": "FOLLOWUP#ALERTED" },
+          ScanIndexForward: false,
+          Limit: Math.max(10, Math.floor(limit / 2)),
+        }),
+      ),
+    ]);
+
+    const mapItem = (item: Record<string, unknown>): FollowupRecord => ({
+      followupId: String(item.followupId),
+      leadId: String(item.leadId),
+      note: String(item.note),
+      dueAt: String(item.dueAt),
+      createdAt: String(item.createdAt),
+      status: item.status === "ALERTED" ? "ALERTED" : "PENDING",
+      alertedAt: item.alertedAt ? String(item.alertedAt) : undefined,
+    });
+
+    return [
+      ...(pendingRes.Items ?? []).map(mapItem),
+      ...(alertedRes.Items ?? []).map(mapItem),
+    ].slice(0, limit);
   }
 
   async listDueFollowups(nowIso: string, limit = 25): Promise<FollowupRecord[]> {

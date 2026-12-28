@@ -209,18 +209,26 @@ export class DoormanStack extends cdk.Stack {
       }),
     );
 
-    // 5. Control Lambda (Separate API-key Function URL: /inbox, /followups, /events/{id}/ack)
+    // 5. Control Lambda (Separate API-key Function URL: /stats, /inbox, /followups, /events/{id}/ack)
     const controlFn = makeLambda("ControlFunction", "control.ts", {
       memorySize: 256,
       timeoutSeconds: 10,
       reservedConcurrency: 2,
       environment: {
         CONTROL_API_KEY_PARAM: `${ssmPrefix}/control-api-key`,
+        QUEUE_URL: mainQueue.queueUrl,
+        DLQ_URL: dlq.queueUrl,
       },
     });
 
     table.grantReadWriteData(controlFn);
     controlFn.addToRolePolicy(ssmReadPolicy);
+    controlFn.addToRolePolicy(
+      new iam.PolicyStatement({
+        actions: ["sqs:GetQueueAttributes"],
+        resources: [mainQueue.queueArn, dlq.queueArn],
+      }),
+    );
 
     const controlUrl = controlFn.addFunctionUrl({
       authType: lambda.FunctionUrlAuthType.NONE,

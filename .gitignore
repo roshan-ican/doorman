@@ -1,8 +1,12 @@
 node_modules/
 dist/
 cdk.out/
+web/.next/
+.impeccable/config.local.json
 .env
 .env.local
+web/.env.local
 *.log
+*.tsbuildinfo
 .DS_Store
 coverage/
