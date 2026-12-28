@@ -12,6 +12,7 @@
     "demo:chaos": "tsx scripts/chaos-demo.ts",
     "demo:insights": "tsx scripts/demo-insights.ts",
     "verify:live": "tsx scripts/verify-live.ts",
+    "web:env": "bash scripts/sync-web-env.sh",
     "synth": "cdk synth",
     "diff": "cdk diff",
     "deploy": "cdk deploy",
