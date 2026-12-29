@@ -212,10 +212,22 @@ function formatLocationLine(params: {
   location?: string;
   org?: string;
   timezone?: string;
+  vpnDetected?: boolean;
+  likelyLocation?: string;
 }): string | undefined {
   const loc = params.location?.trim();
   const org = params.org?.trim();
   const tz = params.timezone?.trim();
+  const likely = params.likelyLocation?.trim();
+
+  if (params.vpnDetected) {
+    const exitInfo = [loc, org ? `via ${org}` : undefined].filter(Boolean).join(" ");
+    if (likely) {
+      return `📍 Where: ${likely} (likely real · 🛡️ VPN${exitInfo ? ` · exit ${exitInfo}` : ""})`;
+    }
+    const base = [exitInfo, tz ? `(${tz})` : undefined].filter(Boolean).join(" ");
+    return base ? `📍 Where: 🛡️ VPN · ${base}` : "📍 Where: 🛡️ VPN detected";
+  }
 
   const parts: string[] = [];
   if (loc) parts.push(loc);
@@ -244,6 +256,8 @@ export function buildVisitAlert(params: {
   timezone?: string;
   location?: string;
   org?: string;
+  vpnDetected?: boolean;
+  likelyLocation?: string;
   receivedAt: string;
   profile?: Partial<VisitorProfileSnapshot>;
 }): ScoredAlert {
@@ -347,6 +361,8 @@ export function buildVisitAlert(params: {
     location: resolvedLocation,
     org: params.org,
     timezone: params.timezone,
+    vpnDetected: params.vpnDetected,
+    likelyLocation: params.likelyLocation,
   });
   if (locLine) lines.push(locLine);
 

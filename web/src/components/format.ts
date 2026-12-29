@@ -24,9 +24,51 @@ export interface VisitorIntel {
   org?: string;
   network?: string;
   networkDomain?: string;
-  networkType?: "corporate" | "isp";
+  networkType?: "corporate" | "isp" | "vpn";
+  vpnDetected?: boolean;
+  likelyLocation?: string;
   profile?: VisitorProfileSummary;
   badges: Array<{ label: string; tone: "warning" | "primary" | "success" | "neutral" }>;
+}
+
+const CLIENT_VPN_ORG_RE =
+  /(artikel10|mullvad|proton|nordvpn|tefincom|expressvpn|surfshark|cyberghost|private internet access|\bm247\b|datacamp limited|windscribe|\bivpn\b|icloud private relay|cloudflare warp|\bvpn\b)/i;
+
+const FRIENDLY_TZ_LOCATION: Record<string, string> = {
+  "Asia/Dubai": "🇦🇪 Dubai, AE",
+  "Asia/Kolkata": "🇮🇳 India",
+  "Asia/Calcutta": "🇮🇳 India",
+  "Europe/London": "🇬🇧 London, UK",
+  "Europe/Berlin": "🇩🇪 Berlin, DE",
+  "America/New_York": "🇺🇸 New York, US",
+  "America/Los_Angeles": "🇺🇸 Los Angeles, US",
+  "Asia/Singapore": "🇸🇬 Singapore",
+};
+
+function inferHistoricalVpn(params: {
+  org?: string;
+  network?: string;
+  location?: string;
+  timezone?: string;
+}): { vpnDetected: boolean; likelyLocation?: string } {
+  const orgHit = CLIENT_VPN_ORG_RE.test(params.org ?? "") || CLIENT_VPN_ORG_RE.test(params.network ?? "");
+  let regionMismatch = false;
+  if (params.location && params.timezone) {
+    const tzPrefix = params.timezone.split("/")[0] ?? "";
+    const loc = params.location;
+    if (
+      (tzPrefix === "Asia" && /\b(DE|NL|FR|GB|UK|CH|SE|US|CA)\b/.test(loc)) ||
+      (tzPrefix === "America" && /\b(DE|NL|SG|IN|AE|JP)\b/.test(loc)) ||
+      (tzPrefix === "Europe" && /\b(US|CA|SG|IN|AE|JP)\b/.test(loc))
+    ) {
+      regionMismatch = true;
+    }
+  }
+  if (!orgHit && !regionMismatch) return { vpnDetected: false };
+  return {
+    vpnDetected: true,
+    likelyLocation: params.timezone ? FRIENDLY_TZ_LOCATION[params.timezone] ?? params.timezone : undefined,
+  };
 }
 
 export function relativeTime(iso: string): string {
@@ -124,25 +166,40 @@ export function extractVisitorIntel(event: InboxEvent): VisitorIntel {
     typeof p.networkDomain === "string" && p.networkDomain.trim()
       ? p.networkDomain.trim()
       : undefined;
+  const inferredVpn = inferHistoricalVpn({ org, network, location, timezone });
+  const vpnDetected = Boolean(p.vpnDetected) || inferredVpn.vpnDetected;
+  const likelyLocation =
+    typeof p.likelyLocation === "string" && p.likelyLocation.trim()
+      ? p.likelyLocation.trim()
+      : inferredVpn.likelyLocation;
+
   const networkType =
-    p.networkType === "corporate" || p.networkType === "isp"
-      ? p.networkType
-      : org
-        ? "corporate"
-        : undefined;
+    vpnDetected || p.networkType === "vpn"
+      ? "vpn"
+      : p.networkType === "corporate" || p.networkType === "isp"
+        ? p.networkType
+        : org
+          ? "corporate"
+          : undefined;
   const referrerHost = parseReferrerHost(p.referrer);
   const visitorLocalTime = formatVisitorLocalTime(event.receivedAt, timezone);
 
   const badges: VisitorIntel["badges"] = [];
+  if (vpnDetected) {
+    badges.push({
+      label: likelyLocation ? `VPN · real ${likelyLocation}` : "VPN",
+      tone: "warning",
+    });
+  }
   if (action === "cv_click" || (profile && profile.cvClickCount > 0)) {
     badges.push({ label: "CV CLICK", tone: "warning" });
   }
   if (profile?.isRepeat) {
     badges.push({ label: `REPEAT ${profile.visitCount}x`, tone: "primary" });
   }
-  if (networkType === "corporate" && (org || networkDomain)) {
+  if (!vpnDetected && networkType === "corporate" && (org || networkDomain)) {
     badges.push({ label: `CORP · ${org ?? networkDomain}`, tone: "success" });
-  } else if (network) {
+  } else if (!vpnDetected && network) {
     badges.push({ label: `ISP · ${network}`, tone: "neutral" });
   }
   if (referrerHost) {
@@ -161,6 +218,8 @@ export function extractVisitorIntel(event: InboxEvent): VisitorIntel {
     network,
     networkDomain,
     networkType,
+    vpnDetected,
+    likelyLocation,
     profile,
     badges,
   };

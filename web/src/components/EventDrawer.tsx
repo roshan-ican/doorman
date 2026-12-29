@@ -161,11 +161,13 @@ export function EventDrawer({ event, onClose, onAck, onCreateFollowup }: EventDr
                     <span>Network / Org</span>
                   </div>
                   <div className="mt-0.5 font-medium">
-                    {intel.org
-                      ? `${intel.org}${intel.networkDomain ? ` (${intel.networkDomain})` : ""}`
-                      : intel.network
-                        ? `${intel.network} (ISP)`
-                        : "Not detected"}
+                    {intel.vpnDetected
+                      ? `VPN (${intel.org ?? intel.network ?? "Proxy"})${intel.likelyLocation ? ` · Real: ${intel.likelyLocation}` : ""}`
+                      : intel.org
+                        ? `${intel.org}${intel.networkDomain ? ` (${intel.networkDomain})` : ""}`
+                        : intel.network
+                          ? `${intel.network} (ISP)`
+                          : "Not detected"}
                   </div>
                 </div>
 

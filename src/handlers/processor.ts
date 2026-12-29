@@ -179,6 +179,10 @@ function formatAlertContent(envelope: QueueEnvelope): {
       timezone: envelope.payload.timezone ? String(envelope.payload.timezone) : undefined,
       location: envelope.payload.location ? String(envelope.payload.location) : undefined,
       org: envelope.payload.org ? String(envelope.payload.org) : undefined,
+      vpnDetected: Boolean(envelope.payload.vpnDetected),
+      likelyLocation: envelope.payload.likelyLocation
+        ? String(envelope.payload.likelyLocation)
+        : undefined,
       receivedAt: envelope.receivedAt,
       profile,
     });

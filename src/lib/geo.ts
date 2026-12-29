@@ -11,7 +11,14 @@ export interface GeoHint {
   /** Corporate/network domain from ASN lookup (e.g. "emiratesnbd.com"). */
   domain?: string;
   /** Distinguishes corporate/office networks from residential/mobile ISPs. */
-  networkType?: "corporate" | "isp";
+  networkType?: "corporate" | "isp" | "vpn";
+  /** IANA timezone of the IP exit node (from ipwho.is). */
+  ipTimezone?: string;
+  /** True when visitor appears to be behind a VPN, Tor exit, or privacy proxy. */
+  vpnDetected?: boolean;
+  vpnReason?: "vpn_org" | "timezone_mismatch" | "both";
+  /** Likely physical location derived from browser timezone when VPN is detected. */
+  likelyLocation?: string;
   /** Human-friendly display string, e.g. "🇺🇸 San Francisco, US" */
   display: string;
   source: "ip" | "timezone";
@@ -122,6 +129,79 @@ export function geoFromTimezone(timezone?: string): GeoHint | undefined {
   };
 }
 
+const VPN_PROXY_ORG_PATTERNS: RegExp[] = [
+  /artikel10/i,
+  /mullvad/i,
+  /proton\s*(ag|vpn)?/i,
+  /nordvpn|tefincom/i,
+  /expressvpn/i,
+  /surfshark/i,
+  /cyberghost/i,
+  /private internet access/i,
+  /\bm247\b/i,
+  /datacamp limited/i,
+  /windscribe/i,
+  /\bivpn\b/i,
+  /icloud private relay/i,
+  /cloudflare warp/i,
+  /\btor\b.*(exit|relay|node)/i,
+  /\bvpn\b/i,
+];
+
+export function isKnownVpnOrg(org?: string): boolean {
+  if (!org) return false;
+  return VPN_PROXY_ORG_PATTERNS.some((re) => re.test(org));
+}
+
+function getTimezoneOffsetMinutes(tz: string, referenceDate = new Date()): number | undefined {
+  try {
+    const parts = new Intl.DateTimeFormat("en-US", {
+      timeZone: tz,
+      timeZoneName: "shortOffset",
+    }).formatToParts(referenceDate);
+    const tzName = parts.find((p) => p.type === "timeZoneName")?.value;
+    if (!tzName) return undefined;
+    if (tzName === "GMT" || tzName === "UTC") return 0;
+    const match = tzName.match(/GMT([+-])(\d{1,2})(?::?(\d{2}))?/i);
+    if (!match) return undefined;
+    const sign = match[1] === "-" ? -1 : 1;
+    const hours = Number(match[2] ?? 0);
+    const mins = Number(match[3] ?? 0);
+    return sign * (hours * 60 + mins);
+  } catch {
+    return undefined;
+  }
+}
+
+export function detectVpn(params: {
+  rawOrg?: string;
+  ipTimezone?: string;
+  browserTimezone?: string;
+}): {
+  vpnDetected: boolean;
+  vpnReason?: "vpn_org" | "timezone_mismatch" | "both";
+  likelyLocation?: string;
+} {
+  const orgHit = isKnownVpnOrg(params.rawOrg);
+  let tzMismatch = false;
+
+  if (params.ipTimezone && params.browserTimezone && params.ipTimezone !== params.browserTimezone) {
+    const ipOff = getTimezoneOffsetMinutes(params.ipTimezone);
+    const brOff = getTimezoneOffsetMinutes(params.browserTimezone);
+    if (ipOff !== undefined && brOff !== undefined && Math.abs(ipOff - brOff) >= 60) {
+      tzMismatch = true;
+    }
+  }
+
+  if (!orgHit && !tzMismatch) {
+    return { vpnDetected: false };
+  }
+
+  const vpnReason = orgHit && tzMismatch ? "both" : orgHit ? "vpn_org" : "timezone_mismatch";
+  const likelyLocation = geoFromTimezone(params.browserTimezone)?.display;
+  return { vpnDetected: true, vpnReason, likelyLocation };
+}
+
 function cleanOrgHint(org?: string): string | undefined {
   if (!org) return undefined;
   const trimmed = org.trim();
@@ -157,14 +237,24 @@ export class IpWhoisGeoLookup implements GeoLookup {
     const cacheKey = createHash("sha256").update(ip, "utf8").digest("hex").slice(0, 20);
     const cached = this.cache.get(cacheKey);
     if (cached && cached.expiresAt > Date.now()) {
-      return cached.hint ?? tzFallback;
+      if (!cached.hint) return tzFallback;
+      const vpn = detectVpn({
+        rawOrg: cached.hint.rawOrg,
+        ipTimezone: cached.hint.ipTimezone,
+        browserTimezone: params.timezone,
+      });
+      return {
+        ...cached.hint,
+        ...(vpn.vpnDetected ? vpn : { vpnDetected: false, vpnReason: undefined, likelyLocation: undefined }),
+        networkType: vpn.vpnDetected ? "vpn" : cached.hint.networkType,
+      };
     }
 
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.timeoutMs);
 
     try {
-      const url = `https://ipwho.is/${encodeURIComponent(ip)}?fields=success,city,region,country,country_code,connection`;
+      const url = `https://ipwho.is/${encodeURIComponent(ip)}?fields=success,city,region,country,country_code,connection,timezone`;
       const res = await this.fetchImpl(url, {
         method: "GET",
         signal: controller.signal,
@@ -181,6 +271,7 @@ export class IpWhoisGeoLookup implements GeoLookup {
         country?: string;
         country_code?: string;
         connection?: { org?: string; isp?: string; domain?: string };
+        timezone?: { id?: string };
       };
 
       if (!data.success) {
@@ -198,11 +289,19 @@ export class IpWhoisGeoLookup implements GeoLookup {
       const rawOrg = data.connection?.org?.trim() || data.connection?.isp?.trim() || undefined;
       const org = cleanOrgHint(data.connection?.org);
       const domain = data.connection?.domain?.trim() || undefined;
-      const networkType: "corporate" | "isp" | undefined = rawOrg
-        ? org
-          ? "corporate"
-          : "isp"
-        : undefined;
+      const ipTimezone = data.timezone?.id?.trim() || undefined;
+      const vpn = detectVpn({
+        rawOrg,
+        ipTimezone,
+        browserTimezone: params.timezone,
+      });
+      const networkType: "corporate" | "isp" | "vpn" | undefined = vpn.vpnDetected
+        ? "vpn"
+        : rawOrg
+          ? org
+            ? "corporate"
+            : "isp"
+          : undefined;
       const hint: GeoHint = {
         city: data.city,
         region: data.region,
@@ -212,6 +311,8 @@ export class IpWhoisGeoLookup implements GeoLookup {
         rawOrg,
         domain,
         networkType,
+        ipTimezone,
+        ...(vpn.vpnDetected ? vpn : {}),
         display: `${flag ? `${flag} ` : ""}${place}`,
         source: "ip",
       };

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { isPreviewBot } from "../src/lib/bot-filter.js";
+import { detectVpn } from "../src/lib/geo.js";
 import { createLogger, redactString, redactValue } from "../src/lib/logger.js";
 import { computeHmacSha256, verifyApiKey, verifyHmacSignature } from "../src/lib/security.js";
 
@@ -99,3 +100,30 @@ describe("bot filter", () => {
     ).toBe(false);
   });
 });
+
+describe("VPN detection", () => {
+  it("flags known VPN operators and timezone mismatches with likely physical location", () => {
+    expect(
+      detectVpn({
+        rawOrg: "Artikel10 e.V.",
+        ipTimezone: "Europe/Berlin",
+        browserTimezone: "Asia/Dubai",
+      }),
+    ).toEqual({
+      vpnDetected: true,
+      vpnReason: "both",
+      likelyLocation: "🇦🇪 Dubai, AE",
+    });
+
+    expect(
+      detectVpn({
+        rawOrg: "Etisalat",
+        ipTimezone: "Asia/Dubai",
+        browserTimezone: "Asia/Dubai",
+      }),
+    ).toEqual({
+      vpnDetected: false,
+    });
+  });
+});
+

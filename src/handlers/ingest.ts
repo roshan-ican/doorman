@@ -320,6 +320,10 @@ async function handleVisitBeacon(
       ...(geoHint?.rawOrg ? { network: geoHint.rawOrg } : {}),
       ...(geoHint?.domain ? { networkDomain: geoHint.domain } : {}),
       ...(geoHint?.networkType ? { networkType: geoHint.networkType } : {}),
+      ...(geoHint?.ipTimezone ? { ipTimezone: geoHint.ipTimezone } : {}),
+      ...(geoHint?.vpnDetected ? { vpnDetected: true } : {}),
+      ...(geoHint?.vpnReason ? { vpnReason: geoHint.vpnReason } : {}),
+      ...(geoHint?.likelyLocation ? { likelyLocation: geoHint.likelyLocation } : {}),
       profile,
     },
   };
