@@ -1,9 +1,16 @@
 "use client";
 
-import { CheckCircle2, Clock, X } from "lucide-react";
+import { Building2, CheckCircle2, Clock, Globe, X } from "lucide-react";
 import { useState } from "react";
 import type { InboxEvent } from "@/lib/types";
-import { extractHeadline, extractJourney, extractMetaLine, extractRefTag, relativeTime } from "./format";
+import {
+  extractHeadline,
+  extractJourney,
+  extractMetaLine,
+  extractRefTag,
+  extractVisitorIntel,
+  relativeTime,
+} from "./format";
 
 interface EventDrawerProps {
   event: InboxEvent | null;
@@ -19,6 +26,7 @@ export function EventDrawer({ event, onClose, onAck, onCreateFollowup }: EventDr
 
   if (!event) return null;
 
+  const intel = extractVisitorIntel(event);
   const journey = extractJourney(event);
   const refTag = extractRefTag(event);
 
@@ -66,7 +74,7 @@ export function EventDrawer({ event, onClose, onAck, onCreateFollowup }: EventDr
           style={{ borderColor: "var(--outline-variant)" }}
         >
           <div className="min-w-0 pr-3">
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
               <span
                 className="font-mono-tech rounded px-1.5 py-0.5 text-[11px] font-medium uppercase"
                 style={{
@@ -85,6 +93,32 @@ export function EventDrawer({ event, onClose, onAck, onCreateFollowup }: EventDr
               <span className="font-mono-tech text-xs" style={{ color: "var(--on-surface-variant)" }}>
                 {refTag}
               </span>
+              {intel.badges.map((b) => (
+                <span
+                  key={b.label}
+                  className="font-mono-tech rounded px-1.5 py-0.5 text-[10px] font-medium"
+                  style={{
+                    backgroundColor:
+                      b.tone === "warning"
+                        ? "var(--warning-container)"
+                        : b.tone === "success"
+                          ? "var(--success-container)"
+                          : b.tone === "primary"
+                            ? "var(--primary-container)"
+                            : "var(--surface-low)",
+                    color:
+                      b.tone === "warning"
+                        ? "var(--on-warning-container)"
+                        : b.tone === "success"
+                          ? "var(--on-success-container)"
+                          : b.tone === "primary"
+                            ? "var(--on-primary-container)"
+                            : "var(--on-surface-variant)",
+                  }}
+                >
+                  {b.label}
+                </span>
+              ))}
             </div>
             <h3 className="font-display mt-1.5 text-lg font-semibold leading-snug">
               {extractHeadline(event)}
@@ -105,6 +139,80 @@ export function EventDrawer({ event, onClose, onAck, onCreateFollowup }: EventDr
         </div>
 
         <div className="flex-1 space-y-5 overflow-y-auto px-5 py-5">
+          {/* Visitor & Network Intelligence Summary */}
+          {(intel.profile || intel.org || intel.network || intel.referrerHost) && (
+            <div>
+              <h4
+                className="text-xs font-semibold uppercase tracking-wider"
+                style={{ color: "var(--on-surface-variant)" }}
+              >
+                Visitor &amp; Network Intel
+              </h4>
+              <div
+                className="mt-2 grid grid-cols-2 gap-3 rounded-md border p-3 text-xs"
+                style={{
+                  backgroundColor: "var(--surface-low)",
+                  borderColor: "var(--outline-variant)",
+                }}
+              >
+                <div>
+                  <div className="flex items-center gap-1" style={{ color: "var(--on-surface-variant)" }}>
+                    <Building2 className="h-3 w-3" />
+                    <span>Network / Org</span>
+                  </div>
+                  <div className="mt-0.5 font-medium">
+                    {intel.org
+                      ? `${intel.org}${intel.networkDomain ? ` (${intel.networkDomain})` : ""}`
+                      : intel.network
+                        ? `${intel.network} (ISP)`
+                        : "Not detected"}
+                  </div>
+                </div>
+
+                <div>
+                  <div className="flex items-center gap-1" style={{ color: "var(--on-surface-variant)" }}>
+                    <Globe className="h-3 w-3" />
+                    <span>Referrer &amp; Local Time</span>
+                  </div>
+                  <div className="mt-0.5 font-medium">
+                    {[intel.referrerHost ? `via ${intel.referrerHost}` : "Direct", intel.visitorLocalTime]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </div>
+                </div>
+
+                {intel.profile && (
+                  <div className="col-span-2 grid grid-cols-4 gap-2 border-t pt-2.5" style={{ borderColor: "var(--outline-variant)" }}>
+                    <div>
+                      <div style={{ color: "var(--on-surface-variant)" }}>Visits</div>
+                      <div className="font-mono-tech tabular-nums mt-0.5 text-sm font-semibold">
+                        {intel.profile.visitCount}
+                      </div>
+                    </div>
+                    <div>
+                      <div style={{ color: "var(--on-surface-variant)" }}>CV Clicks</div>
+                      <div className="font-mono-tech tabular-nums mt-0.5 text-sm font-semibold">
+                        {intel.profile.cvClickCount}
+                      </div>
+                    </div>
+                    <div>
+                      <div style={{ color: "var(--on-surface-variant)" }}>CTA / Links</div>
+                      <div className="font-mono-tech tabular-nums mt-0.5 text-sm font-semibold">
+                        {intel.profile.ctaClickCount + intel.profile.redirectClickCount}
+                      </div>
+                    </div>
+                    <div>
+                      <div style={{ color: "var(--on-surface-variant)" }}>Ref People</div>
+                      <div className="font-mono-tech tabular-nums mt-0.5 text-sm font-semibold">
+                        {intel.profile.refUniqueVisitors}
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
           {journey.length > 0 && (
             <div>
               <h4

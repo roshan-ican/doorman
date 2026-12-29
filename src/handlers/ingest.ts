@@ -317,6 +317,9 @@ async function handleVisitBeacon(
       ...(visit.timezone ? { timezone: visit.timezone } : {}),
       ...(geoHint?.display ? { location: geoHint.display } : {}),
       ...(geoHint?.org ? { org: geoHint.org } : {}),
+      ...(geoHint?.rawOrg ? { network: geoHint.rawOrg } : {}),
+      ...(geoHint?.domain ? { networkDomain: geoHint.domain } : {}),
+      ...(geoHint?.networkType ? { networkType: geoHint.networkType } : {}),
       profile,
     },
   };

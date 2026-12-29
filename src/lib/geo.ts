@@ -6,8 +6,12 @@ export interface GeoHint {
   country?: string;
   countryCode?: string;
   org?: string;
-  /** Raw ASN/network org name (used for crawler detection even if filtered from display). */
+  /** Raw ASN/network org name (used for crawler detection & ISP visibility). */
   rawOrg?: string;
+  /** Corporate/network domain from ASN lookup (e.g. "emiratesnbd.com"). */
+  domain?: string;
+  /** Distinguishes corporate/office networks from residential/mobile ISPs. */
+  networkType?: "corporate" | "isp";
   /** Human-friendly display string, e.g. "🇺🇸 San Francisco, US" */
   display: string;
   source: "ip" | "timezone";
@@ -176,7 +180,7 @@ export class IpWhoisGeoLookup implements GeoLookup {
         region?: string;
         country?: string;
         country_code?: string;
-        connection?: { org?: string; isp?: string };
+        connection?: { org?: string; isp?: string; domain?: string };
       };
 
       if (!data.success) {
@@ -193,6 +197,12 @@ export class IpWhoisGeoLookup implements GeoLookup {
 
       const rawOrg = data.connection?.org?.trim() || data.connection?.isp?.trim() || undefined;
       const org = cleanOrgHint(data.connection?.org);
+      const domain = data.connection?.domain?.trim() || undefined;
+      const networkType: "corporate" | "isp" | undefined = rawOrg
+        ? org
+          ? "corporate"
+          : "isp"
+        : undefined;
       const hint: GeoHint = {
         city: data.city,
         region: data.region,
@@ -200,6 +210,8 @@ export class IpWhoisGeoLookup implements GeoLookup {
         countryCode: data.country_code,
         org,
         rawOrg,
+        domain,
+        networkType,
         display: `${flag ? `${flag} ` : ""}${place}`,
         source: "ip",
       };

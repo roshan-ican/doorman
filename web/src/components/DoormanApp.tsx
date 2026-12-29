@@ -23,6 +23,7 @@ import {
   extractJourney,
   extractMetaLine,
   extractRefTag,
+  extractVisitorIntel,
   formatDueIn,
   formatDuration,
   relativeTime,
@@ -690,6 +691,7 @@ export function DoormanApp({
 
                     {waitingHotLeads.map((ev) => {
                       const journey = extractJourney(ev);
+                      const intel = extractVisitorIntel(ev);
                       return (
                         <div
                           key={ev.eventId}
@@ -701,7 +703,7 @@ export function DoormanApp({
                           }}
                         >
                           <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div className="flex items-center gap-2">
+                            <div className="flex flex-wrap items-center gap-1.5">
                               <span
                                 className="font-mono-tech rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase"
                                 style={{
@@ -714,6 +716,28 @@ export function DoormanApp({
                               <span className="font-mono-tech text-xs" style={{ color: "var(--on-surface-variant)" }}>
                                 {extractRefTag(ev)}
                               </span>
+                              {intel.badges.slice(0, 3).map((b) => (
+                                <span
+                                  key={b.label}
+                                  className="font-mono-tech rounded px-1.5 py-0.5 text-[10px] font-medium"
+                                  style={{
+                                    backgroundColor:
+                                      b.tone === "success"
+                                        ? "var(--success-container)"
+                                        : b.tone === "primary"
+                                          ? "var(--primary-container)"
+                                          : "var(--surface-low)",
+                                    color:
+                                      b.tone === "success"
+                                        ? "var(--on-success-container)"
+                                        : b.tone === "primary"
+                                          ? "var(--on-primary-container)"
+                                          : "var(--on-surface-variant)",
+                                  }}
+                                >
+                                  {b.label}
+                                </span>
+                              ))}
                             </div>
                             <span
                               className="font-mono-tech rounded px-1.5 py-0.5 text-[11px]"
