@@ -202,7 +202,9 @@ export function DoormanApp({
       icon: <Clock className="h-4 w-4" />,
       badge: data.stats.pendingFollowups || undefined,
     },
-    { id: "health", label: "Settings & Health", icon: <ShieldCheck className="h-4 w-4" /> },
+    ...(isDemoSession
+      ? []
+      : [{ id: "health" as TabId, label: "Settings & Health", icon: <ShieldCheck className="h-4 w-4" /> }]),
   ];
 
   return (
@@ -513,8 +515,10 @@ export function DoormanApp({
 
                 <button
                   type="button"
-                  onClick={() => setActiveTab("health")}
-                  className="rounded-lg border p-4 text-left transition-colors hover:border-[var(--primary)]"
+                  onClick={() => {
+                    if (!isDemoSession) setActiveTab("health");
+                  }}
+                  className={`rounded-lg border p-4 text-left transition-colors ${isDemoSession ? "cursor-default" : "hover:border-[var(--primary)]"}`}
                   style={{
                     backgroundColor: "var(--surface-lowest)",
                     borderColor: "var(--outline-variant)",
@@ -1104,7 +1108,7 @@ export function DoormanApp({
           )}
 
           {/* ==================== SETTINGS & HEALTH VIEW ==================== */}
-          {activeTab === "health" && (
+          {!isDemoSession && activeTab === "health" && (
             <div className="space-y-6">
               <div>
                 <h1 className="font-display text-2xl font-semibold tracking-tight">
@@ -1221,7 +1225,7 @@ export function DoormanApp({
 
       {/* Mobile Fixed Bottom Tab Bar */}
       <nav
-        className="fixed bottom-0 left-0 right-0 z-40 grid grid-cols-4 border-t md:hidden"
+        className={`fixed bottom-0 left-0 right-0 z-40 grid ${isDemoSession ? "grid-cols-3" : "grid-cols-4"} border-t md:hidden`}
         style={{
           backgroundColor: "var(--surface-lowest)",
           borderColor: "var(--outline-variant)",
