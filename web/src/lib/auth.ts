@@ -1,6 +1,7 @@
 export const SESSION_COOKIE_NAME = "doorman_session";
-const TOKEN_PREFIX = "v1.";
-const SIGNING_PAYLOAD = "doorman-owner-session-v1";
+export type SessionRole = "owner" | "demo";
+
+const DEFAULT_DEMO_PASSCODE = "doorman-demo";
 
 function toHex(bytes: ArrayBuffer): string {
   return Array.from(new Uint8Array(bytes))
@@ -17,29 +18,50 @@ function constantTimeEqualStrings(a: string, b: string): boolean {
   return diff === 0;
 }
 
-export async function createSessionToken(passcode: string): Promise<string> {
+export function getDemoPasscode(): string {
+  return (process.env.DOORMAN_DEMO_PASSCODE ?? DEFAULT_DEMO_PASSCODE).trim();
+}
+
+export async function createSessionToken(
+  ownerPasscode: string,
+  role: SessionRole = "owner",
+): Promise<string> {
   const enc = new TextEncoder();
+  const signingSecret = ownerPasscode.trim() || "doorman-local-dev";
   const key = await crypto.subtle.importKey(
     "raw",
-    enc.encode(passcode),
+    enc.encode(signingSecret),
     { name: "HMAC", hash: "SHA-256" },
     false,
     ["sign"],
   );
-  const sig = await crypto.subtle.sign("HMAC", key, enc.encode(SIGNING_PAYLOAD));
-  return `${TOKEN_PREFIX}${toHex(sig)}`;
+  const sig = await crypto.subtle.sign("HMAC", key, enc.encode(`doorman-session-v1:${role}`));
+  return `v1.${role}.${toHex(sig)}`;
 }
 
-export async function verifySessionToken(
+export async function resolveSessionRole(
   token: string | undefined,
-  passcode: string | undefined,
-): Promise<boolean> {
-  if (!passcode || !passcode.trim()) return true;
-  if (!token) return false;
-  const expected = await createSessionToken(passcode.trim());
-  return constantTimeEqualStrings(token, expected);
+  ownerPasscode: string | undefined,
+): Promise<SessionRole | null> {
+  if (!ownerPasscode || !ownerPasscode.trim()) {
+    return "owner";
+  }
+  if (!token) return null;
+
+  const expectedOwner = await createSessionToken(ownerPasscode, "owner");
+  if (constantTimeEqualStrings(token, expectedOwner)) {
+    return "owner";
+  }
+
+  const expectedDemo = await createSessionToken(ownerPasscode, "demo");
+  if (constantTimeEqualStrings(token, expectedDemo)) {
+    return "demo";
+  }
+
+  return null;
 }
 
-export function verifyPasscodeInput(input: string, passcode: string): boolean {
-  return constantTimeEqualStrings(input.trim(), passcode.trim());
+export function verifyPasscodeInput(input: string, expected: string): boolean {
+  if (!expected.trim()) return false;
+  return constantTimeEqualStrings(input.trim(), expected.trim());
 }

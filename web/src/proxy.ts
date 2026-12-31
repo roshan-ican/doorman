@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { SESSION_COOKIE_NAME, verifySessionToken } from "@/lib/auth";
+import { SESSION_COOKIE_NAME, resolveSessionRole } from "@/lib/auth";
 
 export async function proxy(request: NextRequest) {
   const passcode = process.env.DOORMAN_UI_PASSCODE;
@@ -10,6 +10,7 @@ export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
   if (
     pathname === "/login" ||
+    pathname === "/demo" ||
     pathname.startsWith("/api/auth/") ||
     pathname.startsWith("/_next/") ||
     pathname === "/favicon.ico"
@@ -18,8 +19,8 @@ export async function proxy(request: NextRequest) {
   }
 
   const token = request.cookies.get(SESSION_COOKIE_NAME)?.value;
-  const ok = await verifySessionToken(token, passcode);
-  if (ok) {
+  const role = await resolveSessionRole(token, passcode);
+  if (role === "owner" || role === "demo") {
     return NextResponse.next();
   }
 

@@ -119,7 +119,7 @@ function makeDemoSeed(): { inbox: InboxEvent[]; followups: FollowupItem[] } {
 
   const inbox: InboxEvent[] = [
     {
-      eventId: "visit_linkedin_abudhabi_01",
+      eventId: "visit_stripe_dubai_01",
       source: "visit-beacon",
       type: "tagged_link.visit",
       correlationId: "corr_89699ebf",
@@ -127,39 +127,70 @@ function makeDemoSeed(): { inbox: InboxEvent[]; followups: FollowupItem[] } {
       status: "UNREAD",
       payload: {
         ref: "linkedin",
+        action: "cv_click",
+        label: 'Navbar ("Resume")',
         path: "/resume/nav",
-        location: "Abu Dhabi, AE",
+        referrer: "https://www.linkedin.com/",
+        location: "🇦🇪 Dubai, AE",
+        timezone: "Asia/Dubai",
         device: "Desktop (macOS)",
-        repeat: "Returned 23h later · 2nd visit",
-        headline: "Came back 23h later + Clicked CV (Navbar)",
-        journey: [
-          "Lambda Launch-Ready (Watch Demo)",
-          "Buy or Wait (Watch Demo)",
-          "codemap (Watch Demo)",
-          "Eleven Eleven App",
-          "Clicked CV (Navbar)",
-        ],
+        org: "Emirates Digital",
+        network: "Emirates Digital",
+        networkDomain: "emiratesdigital.ae",
+        networkType: "corporate",
+        profile: {
+          visitCount: 2,
+          cvClickCount: 1,
+          ctaClickCount: 1,
+          redirectClickCount: 0,
+          refUniqueVisitors: 5,
+          isNewVisitor: false,
+          recentJourney: [
+            "Lambda Launch-Ready (Watch Demo)",
+            "Doorman Architecture",
+            'Clicked CV (Navbar ("Resume"))',
+          ],
+          clickedLinks: [],
+        },
       },
     },
     {
-      eventId: "visit_ig_delhi_02",
+      eventId: "visit_vpn_berlin_dubai_02",
       source: "visit-beacon",
       type: "tagged_link.visit",
       correlationId: "corr_3f0d42ad",
-      receivedAt: ago(18),
+      receivedAt: ago(16),
       status: "UNREAD",
       payload: {
         ref: "instagram-personal",
+        action: "cv_click",
+        label: 'Hero ("Check CV")',
         path: "/resume/hero",
-        location: "Delhi, IN",
+        referrer: "https://l.instagram.com/",
+        location: "🇩🇪 Berlin, DE",
+        timezone: "Asia/Dubai",
+        ipTimezone: "Europe/Berlin",
         device: "Mobile (Android)",
-        headline: "Watched 2 demos + Clicked CV (Hero)",
-        journey: [
-          "Landed /",
-          "Lambda Launch-Ready (Watch Demo)",
-          "Binder (Watch Demo)",
-          "Clicked CV (Hero)",
-        ],
+        org: "Artikel10 e.V.",
+        network: "Artikel10 e.V.",
+        networkType: "vpn",
+        vpnDetected: true,
+        vpnReason: "both",
+        likelyLocation: "🇦🇪 Dubai, AE",
+        profile: {
+          visitCount: 1,
+          cvClickCount: 1,
+          ctaClickCount: 0,
+          redirectClickCount: 0,
+          refUniqueVisitors: 7,
+          isNewVisitor: true,
+          recentJourney: [
+            "Landed /",
+            "Binder (Watch Demo)",
+            'Clicked CV (Hero ("Check CV"))',
+          ],
+          clickedLinks: [],
+        },
       },
     },
     {
@@ -170,12 +201,12 @@ function makeDemoSeed(): { inbox: InboxEvent[]; followups: FollowupItem[] } {
       receivedAt: ago(95),
       status: "ACKED",
       ackedAt: ago(93),
-      ackNote: "Verified receipt",
+      ackNote: "Verified signed webhook",
       payload: {
         amount: 4900,
         currency: "usd",
         customer: "[REDACTED_EMAIL]",
-        idempotencyStage: "Stage 1 + Stage 2 passed",
+        idempotencyStage: "Stage 1 (7d) + Stage 2 (30d) passed",
       },
     },
     {
@@ -188,28 +219,23 @@ function makeDemoSeed(): { inbox: InboxEvent[]; followups: FollowupItem[] } {
       ackedAt: ago(60 * 26 - 3),
       payload: {
         ref: "resume-pdf",
+        action: "visit",
+        label: "Doorman Case Study",
         path: "/projects/doorman",
-        location: "Bengaluru, IN",
+        referrer: "https://www.google.com/",
+        location: "🇮🇳 Bengaluru, IN",
+        timezone: "Asia/Kolkata",
         device: "Desktop (macOS)",
-        headline: "Opened Doorman architecture case study",
-        journey: ["Landed /", "Doorman Case Study", "GitHub Repo"],
-      },
-    },
-    {
-      eventId: "visit_github_04",
-      source: "visit-beacon",
-      type: "tagged_link.visit",
-      correlationId: "corr_4d88e110",
-      receivedAt: ago(60 * 52),
-      status: "ACKED",
-      ackedAt: ago(60 * 52 - 2),
-      payload: {
-        ref: "github",
-        path: "/",
-        location: "London, UK",
-        device: "Desktop (Linux)",
-        headline: "Explored portfolio from GitHub profile",
-        journey: ["Landed /", "Lambda Launch-Ready"],
+        profile: {
+          visitCount: 1,
+          cvClickCount: 0,
+          ctaClickCount: 1,
+          redirectClickCount: 1,
+          refUniqueVisitors: 3,
+          isNewVisitor: true,
+          recentJourney: ["Landed /", "Doorman Case Study", "GitHub Repo"],
+          clickedLinks: ["github"],
+        },
       },
     },
     {
@@ -263,7 +289,8 @@ const demoState = makeDemoSeed();
 // ---------------------------------------------------------------------------
 // Connection Mode Detection
 // ---------------------------------------------------------------------------
-export function getConnectionMode(): ConnectionMode {
+export function getConnectionMode(forceDemo = false): ConnectionMode {
+  if (forceDemo) return "demo";
   if (process.env.DOORMAN_CONTROL_URL && process.env.DOORMAN_CONTROL_API_KEY) {
     return "control-lambda";
   }
@@ -283,8 +310,8 @@ function getDynamoDocClient(): DynamoDBDocumentClient {
 // ---------------------------------------------------------------------------
 // Server-side API operations
 // ---------------------------------------------------------------------------
-export async function fetchDashboardSnapshot(): Promise<DashboardSnapshot> {
-  const mode = getConnectionMode();
+export async function fetchDashboardSnapshot(forceDemo = false): Promise<DashboardSnapshot> {
+  const mode = getConnectionMode(forceDemo);
 
   if (mode === "control-lambda") {
     const baseUrl = process.env.DOORMAN_CONTROL_URL!.replace(/\/+$/, "");
@@ -399,8 +426,12 @@ export async function fetchDashboardSnapshot(): Promise<DashboardSnapshot> {
   };
 }
 
-export async function acknowledgeEvent(eventId: string, note?: string): Promise<{ ok: boolean }> {
-  const mode = getConnectionMode();
+export async function acknowledgeEvent(
+  eventId: string,
+  note?: string,
+  forceDemo = false,
+): Promise<{ ok: boolean }> {
+  const mode = getConnectionMode(forceDemo);
 
   if (mode === "control-lambda") {
     const baseUrl = process.env.DOORMAN_CONTROL_URL!.replace(/\/+$/, "");
@@ -444,12 +475,15 @@ export async function acknowledgeEvent(eventId: string, note?: string): Promise<
   return { ok: true };
 }
 
-export async function createFollowupReminder(input: {
-  leadId: string;
-  note: string;
-  dueAt?: string;
-}): Promise<FollowupItem> {
-  const mode = getConnectionMode();
+export async function createFollowupReminder(
+  input: {
+    leadId: string;
+    note: string;
+    dueAt?: string;
+  },
+  forceDemo = false,
+): Promise<FollowupItem> {
+  const mode = getConnectionMode(forceDemo);
 
   if (mode === "control-lambda") {
     const baseUrl = process.env.DOORMAN_CONTROL_URL!.replace(/\/+$/, "");

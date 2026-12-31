@@ -1,11 +1,17 @@
 import { NextResponse } from "next/server";
 import { acknowledgeEvent } from "@/lib/doorman-server";
+import { getCurrentSessionRole } from "@/lib/session";
 
 export async function POST(
   request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
   try {
+    const role = await getCurrentSessionRole();
+    if (!role) {
+      return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+    }
+
     const { id } = await context.params;
     let note: string | undefined;
     try {
@@ -17,7 +23,7 @@ export async function POST(
       // optional body
     }
 
-    await acknowledgeEvent(decodeURIComponent(id), note);
+    await acknowledgeEvent(decodeURIComponent(id), note, role === "demo");
     return NextResponse.json({ ok: true, eventId: id });
   } catch (err) {
     const message = err instanceof Error ? err.message : "Failed to acknowledge event";

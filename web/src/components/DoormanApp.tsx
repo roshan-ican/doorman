@@ -8,6 +8,7 @@ import {
   Flame,
   Inbox,
   LayoutGrid,
+  LogOut,
   Moon,
   RefreshCw,
   Search,
@@ -15,6 +16,7 @@ import {
   Sun,
   Zap,
 } from "lucide-react";
+import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { DashboardSnapshot, InboxEvent } from "@/lib/types";
 import { EventDrawer } from "./EventDrawer";
@@ -36,17 +38,26 @@ export function DoormanApp({
   initialData,
   siteBaseUrl,
   ingestUrl,
+  isDemoSession = false,
 }: {
   initialData: DashboardSnapshot;
   siteBaseUrl: string;
   ingestUrl: string;
+  isDemoSession?: boolean;
 }) {
+  const router = useRouter();
   const [data, setData] = useState<DashboardSnapshot>(initialData);
   const [activeTab, setActiveTab] = useState<TabId>("home");
   const [selectedEvent, setSelectedEvent] = useState<InboxEvent | null>(null);
   const [dark, setDark] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [lastSyncedAt, setLastSyncedAt] = useState(initialData.stats.generatedAt);
+
+  const handleLogout = async () => {
+    await fetch("/api/auth/logout", { method: "POST" });
+    router.replace("/login");
+    router.refresh();
+  };
 
   // Inbox filters
   const [statusFilter, setStatusFilter] = useState<"ALL" | "UNREAD" | "ACKED">("ALL");
@@ -169,8 +180,9 @@ export function DoormanApp({
   }).catch(() => {});
 })();`;
 
-  const modeLabel =
-    data.mode === "control-lambda"
+  const modeLabel = isDemoSession
+    ? "Interactive Demo · Sample Data"
+    : data.mode === "control-lambda"
       ? "Live · Control Lambda → DynamoDB"
       : data.mode === "dynamodb"
         ? "Live · Direct DynamoDB"
@@ -301,6 +313,20 @@ export function DoormanApp({
               {dark ? "Light mode" : "Dark mode"}
             </span>
             <kbd className="font-mono-tech text-[11px] opacity-70">T</kbd>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void handleLogout()}
+            className="flex w-full items-center gap-2 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors hover:border-[var(--primary)]"
+            style={{
+              backgroundColor: "var(--surface-lowest)",
+              borderColor: "var(--outline-variant)",
+              color: "var(--on-surface-variant)",
+            }}
+          >
+            <LogOut className="h-3.5 w-3.5" />
+            <span>{isDemoSession ? "Owner Login" : "Sign out"}</span>
           </button>
         </div>
       </aside>
